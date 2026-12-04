@@ -173,6 +173,11 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
 
   // Atendente com unidade só cria para a unidade dela; o banco recusa o resto.
   const opcoesUnidade = minhaUnidade ? [minhaUnidade] : [TODAS, ...unidades];
+  // Mesma regra do banco ("Respostas prontas: gerir"): com unidades isoladas, quem tem unidade
+  // só mexe nas respostas dela. As das duas unidades ela vê e usa, mas não altera nem apaga
+  // (04/12/2026: a tentativa apagava o áudio da "audiopronto" sem mudar a resposta).
+  const isoladas = (tenant as { unidades_isoladas?: boolean } | null)?.unidades_isoladas !== false;
+  const podeMexer = (r: RespostaPronta) => !isoladas || !minhaUnidade || r.unidade === minhaUnidade;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -337,20 +342,24 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
                         </span>
                       )}
                     </div>
-                    <div className="flex gap-1 shrink-0">
-                      <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => editar(r)} title="Editar">
-                        <Pencil className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 text-destructive"
-                        onClick={() => remover(r)}
-                        title="Apagar"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
-                    </div>
+                    {podeMexer(r) ? (
+                      <div className="flex gap-1 shrink-0">
+                        <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => editar(r)} title="Editar">
+                          <Pencil className="w-4 h-4" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-8 w-8 text-destructive"
+                          onClick={() => remover(r)}
+                          title="Apagar"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    ) : (
+                      <span className="shrink-0 text-[11px] text-muted-foreground">Só a gerente ou a direção altera</span>
+                    )}
                   </div>
                   {r.texto && (
                     <p className="text-sm text-muted-foreground mt-1 whitespace-pre-wrap line-clamp-3">{r.texto}</p>

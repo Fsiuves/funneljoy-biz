@@ -1,5 +1,5 @@
-// Arquivo das respostas prontas (04/12/2026): a resposta "audiopronto" ficou salva apontando
-// para um arquivo que o próprio CRM apagou, e a conversa só dizia "Não foi possível abrir".
+// Arquivo das respostas prontas (04/12/2026): a resposta "audiopronto" ficou apontando para um
+// arquivo que o próprio CRM apagou, e a conversa só dizia "Não foi possível abrir".
 import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -9,8 +9,10 @@ const sb = vi.hoisted(() => ({
   download: vi.fn(),
   upload: vi.fn(),
   remove: vi.fn(),
-  gravar: vi.fn(), // update ou insert em quick_replies
+  gravar: vi.fn(), // update ou insert em quick_replies, com .select('id')
+  apagar: vi.fn(), // delete em quick_replies, com .select('id')
   conferir: vi.fn(), // select da resposta que aponta para o arquivo novo
+  conferidoPor: [] as unknown[][],
 }));
 
 vi.mock('@/integrations/supabase/client', () => ({
@@ -18,22 +20,40 @@ vi.mock('@/integrations/supabase/client', () => ({
     schema: () => ({}),
     storage: { from: () => ({ download: sb.download, upload: sb.upload, remove: sb.remove }) },
     from: () => ({
-      update: () => ({ eq: () => sb.gravar() }),
-      insert: () => sb.gravar(),
-      select: () => ({ eq: () => ({ maybeSingle: () => sb.conferir() }) }),
+      update: () => ({ eq: () => ({ select: () => sb.gravar() }) }),
+      insert: () => ({ select: () => sb.gravar() }),
+      delete: () => ({ eq: () => ({ select: () => sb.apagar() }) }),
+      select: () => ({
+        eq: (...args: unknown[]) => {
+          sb.conferidoPor.push(args);
+          return { maybeSingle: () => sb.conferir() };
+        },
+      }),
     }),
   },
 }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 
-import { ArquivoDaRespostaFaltando, baixarAnexoResposta, mensagemDeErro, useSalvarRespostaPronta } from './useAtendimento';
+import {
+  ArquivoDaRespostaFaltando, baixarAnexoResposta, mensagemDeErro, useApagarRespostaPronta, useSalvarRespostaPronta,
+  type RespostaPronta,
+} from './useAtendimento';
 
 const naoExiste = () => new Response(
   JSON.stringify({ statusCode: '404', error: 'not_found', message: 'Object not found' }), { status: 400 });
 
-describe('baixarAnexoResposta', () => {
-  beforeEach(() => vi.clearAllMocks());
+const embrulho = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+);
 
+beforeEach(() => {
+  vi.clearAllMocks();
+  sb.conferidoPor.length = 0;
+  sb.upload.mockResolvedValue({ error: null });
+  sb.remove.mockResolvedValue({ error: null });
+});
+
+describe('baixarAnexoResposta', () => {
   it('devolve o arquivo quando existe', async () => {
     const blob = new Blob(['oi']);
     sb.download.mockResolvedValue({ data: blob, error: null });
@@ -61,9 +81,6 @@ describe('baixarAnexoResposta', () => {
 });
 
 describe('useSalvarRespostaPronta com arquivo novo', () => {
-  const embrulho = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
-  );
   const salvar = async () => {
     const { result } = renderHook(() => useSalvarRespostaPronta(), { wrapper: embrulho });
     let erro: unknown = null;
@@ -79,41 +96,75 @@ describe('useSalvarRespostaPronta com arquivo novo', () => {
     return { erro, novo, apagados };
   };
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-    sb.upload.mockResolvedValue({ error: null });
-    sb.remove.mockResolvedValue({ error: null });
-  });
-
   it('salvou normalmente: apaga só o arquivo de antes', async () => {
-    sb.gravar.mockResolvedValue({ error: null });
+    sb.gravar.mockResolvedValue({ data: [{ id: 'r1' }], error: null });
     const { erro, apagados } = await salvar();
     expect(erro).toBeNull();
     expect(apagados).toEqual(['e/antigo.ogg']);
   });
 
-  it('erro depois de o banco gravar (prazo esgotado): não apaga o arquivo novo e conta como salvo', async () => {
-    sb.gravar.mockResolvedValue({ error: { message: 'Tempo esgotado' } });
+  it('a regra do banco não deixou mexer (nenhuma linha alterada): mantém o arquivo de antes', async () => {
+    sb.gravar.mockResolvedValue({ data: [], error: null });
+    const { erro, novo, apagados } = await salvar();
+    expect((erro as Error).message).toMatch(/não pode mexer nesta resposta/);
+    expect(apagados).toEqual([novo]);
+    expect(apagados).not.toContain('e/antigo.ogg');
+  });
+
+  it('erro do banco (atalho repetido): apaga o arquivo novo sem conferir', async () => {
+    sb.gravar.mockResolvedValue({ data: null, error: { message: 'duplicate', code: '23505' } });
+    const { erro, novo, apagados } = await salvar();
+    expect((erro as Error).message).toBe('Já existe uma resposta com esse atalho nessa unidade.');
+    expect(apagados).toEqual([novo]);
+    expect(sb.conferir).not.toHaveBeenCalled();
+  });
+
+  it('prazo esgotado e o banco já gravou: conta como salvo e não apaga o arquivo novo', async () => {
+    sb.gravar.mockResolvedValue({ data: null, error: { message: 'Tempo esgotado', code: '' } });
     sb.conferir.mockResolvedValue({ data: { id: 'r1' }, error: null });
     const { erro, novo, apagados } = await salvar();
     expect(erro).toBeNull();
-    expect(apagados).not.toContain(novo);
+    expect(sb.conferidoPor).toEqual([['anexo_caminho', novo]]);
     expect(apagados).toEqual(['e/antigo.ogg']);
   });
 
-  it('não gravou de verdade: apaga o arquivo novo e mostra o erro', async () => {
-    sb.gravar.mockResolvedValue({ error: { message: 'falhou' } });
+  it('prazo esgotado e o banco ainda não gravou: não apaga nada (pode gravar depois)', async () => {
+    sb.gravar.mockResolvedValue({ data: null, error: { message: 'Tempo esgotado', code: '' } });
     sb.conferir.mockResolvedValue({ data: null, error: null });
-    const { erro, novo, apagados } = await salvar();
-    expect((erro as Error).message).toBe('falhou');
-    expect(apagados).toEqual([novo]);
+    const { erro, apagados } = await salvar();
+    expect((erro as Error).message).toBe('Tempo esgotado');
+    expect(apagados).toEqual([]);
   });
 
-  it('sem conseguir conferir: não apaga nada e mostra o erro', async () => {
-    sb.gravar.mockResolvedValue({ error: { message: 'Tempo esgotado' } });
+  it('prazo esgotado sem conseguir conferir: não apaga nada', async () => {
+    sb.gravar.mockResolvedValue({ data: null, error: { message: 'Tempo esgotado', code: '' } });
     sb.conferir.mockResolvedValue({ data: null, error: { message: 'Failed to fetch' } });
     const { erro, apagados } = await salvar();
     expect((erro as Error).message).toBe('Tempo esgotado');
+    expect(apagados).toEqual([]);
+  });
+});
+
+describe('useApagarRespostaPronta', () => {
+  const resposta = { id: 'r1', anexo_caminho: 'e/audio.ogg' } as RespostaPronta;
+  const apagar = async () => {
+    const { result } = renderHook(() => useApagarRespostaPronta(), { wrapper: embrulho });
+    let erro: unknown = null;
+    await act(async () => { await result.current.mutateAsync(resposta).catch((e) => { erro = e; }); });
+    return { erro, apagados: sb.remove.mock.calls.map((c) => c[0][0]) };
+  };
+
+  it('apagou a resposta: apaga o arquivo dela', async () => {
+    sb.apagar.mockResolvedValue({ data: [{ id: 'r1' }], error: null });
+    const { erro, apagados } = await apagar();
+    expect(erro).toBeNull();
+    expect(apagados).toEqual(['e/audio.ogg']);
+  });
+
+  it('a regra do banco não deixou apagar: o arquivo fica', async () => {
+    sb.apagar.mockResolvedValue({ data: [], error: null });
+    const { erro, apagados } = await apagar();
+    expect((erro as Error).message).toMatch(/não pode apagar esta resposta/);
     expect(apagados).toEqual([]);
   });
 });

@@ -939,26 +939,38 @@ export function useSalvarRespostaPronta() {
         linha.anexo_mimetype = r.anexo?.mimetype ?? null;
         linha.anexo_nome = r.anexo?.nome ?? null;
       }
-      const { error } = r.id
-        ? await crm.from('quick_replies').update(linha).eq('id', r.id)
-        : await crm.from('quick_replies').insert({ ...linha, tenant_id: r.tenantId, created_by: user?.id });
+      // .select('id') devolve as linhas mexidas. Sem ele, a regra do banco que esconde a
+      // resposta (atendente de uma unidade numa resposta das duas) deixa o update passar sem
+      // erro e sem mudar nada, e o arquivo de antes era apagado logo abaixo. Foi o caminho mais
+      // provável do áudio da "audiopronto" que sumiu (04/12/2026).
+      const { data: mexidas, error } = r.id
+        ? await crm.from('quick_replies').update(linha).eq('id', r.id).select('id')
+        : await crm.from('quick_replies').insert({ ...linha, tenant_id: r.tenantId, created_by: user?.id }).select('id');
       if (error) {
         if (novo) {
-          // O pedido pode falhar depois de o banco gravar (prazo de 20 s esgotado, rede caindo
-          // na volta). Em 01/12/2026 a resposta "audiopronto" ficou salva apontando para um
-          // arquivo que esta linha tinha apagado. Só apaga com certeza de que nenhuma resposta usa o arquivo.
-          const { data: gravada, error: erroConferir } = await crm
-            .from('quick_replies').select('id').eq('anexo_caminho', novo).maybeSingle();
-          if (!erroConferir && gravada) {
-            // Foi gravada: é sucesso, e o arquivo de antes sai como sairia.
-            if (r.anexoAnterior) await supabase.storage.from(BUCKET_RESPOSTAS).remove([r.anexoAnterior]);
-            return;
+          if (error.code) {
+            // Erro do banco (atalho repetido, sem permissão): a resposta não foi gravada.
+            await supabase.storage.from(BUCKET_RESPOSTAS).remove([novo]);
+          } else {
+            // Prazo esgotado ou rede caída: o banco pode ter gravado, agora ou daqui a pouco.
+            // Se já gravou, é sucesso; se não achou, o arquivo novo fica (no máximo sobra um
+            // arquivo sem uso), porque apagar agora pode deixar a resposta sem o áudio.
+            const { data: gravada, error: erroConferir } = await crm
+              .from('quick_replies').select('id').eq('anexo_caminho', novo).maybeSingle();
+            if (!erroConferir && gravada) {
+              if (r.anexoAnterior) await supabase.storage.from(BUCKET_RESPOSTAS).remove([r.anexoAnterior]);
+              return;
+            }
           }
-          if (!erroConferir) await supabase.storage.from(BUCKET_RESPOSTAS).remove([novo]);
         }
         if (error.code === '23505') throw new Error('Já existe uma resposta com esse atalho nessa unidade.');
         if (error.code === '42501') throw new Error('Você não pode mexer nas respostas dessa unidade.');
         throw new Error(error.message);
+      }
+      if (!mexidas?.length) {
+        // A regra do banco não deixou mexer: nada mudou, o arquivo de antes continua em uso.
+        if (novo) await supabase.storage.from(BUCKET_RESPOSTAS).remove([novo]);
+        throw new Error('Você não pode mexer nesta resposta. Peça para a gerente ou a direção.');
       }
       if (r.anexo !== undefined && r.anexoAnterior) await supabase.storage.from(BUCKET_RESPOSTAS).remove([r.anexoAnterior]);
     },
@@ -970,15 +982,17 @@ export function useApagarRespostaPronta() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (r: RespostaPronta) => {
-      const { error } = await crm.from('quick_replies').delete().eq('id', r.id);
+      // Mesmo cuidado do salvar: sem permissão, o delete passa sem erro e sem apagar a resposta,
+      // e o arquivo dela ia embora. Só apaga o arquivo se a resposta saiu mesmo.
+      const { data: apagadas, error } = await crm.from('quick_replies').delete().eq('id', r.id).select('id');
       if (error) throw new Error(error.message);
+      if (!apagadas?.length) throw new Error('Você não pode apagar esta resposta. Peça para a gerente ou a direção.');
       if (r.anexo_caminho) await supabase.storage.from(BUCKET_RESPOSTAS).remove([r.anexo_caminho]);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['respostas-prontas'] }),
   });
 }
 
-/** O arquivo da resposta pronta, para entrar na caixa da conversa como anexo. */
 /** O arquivo da resposta pronta não está mais guardado (o Storage responde "Object not found"). */
 export class ArquivoDaRespostaFaltando extends Error {
   constructor() {
@@ -987,6 +1001,7 @@ export class ArquivoDaRespostaFaltando extends Error {
   }
 }
 
+/** O arquivo da resposta pronta, para entrar na caixa da conversa como anexo. */
 export async function baixarAnexoResposta(caminho: string): Promise<Blob> {
   const { data, error } = await supabase.storage.from(BUCKET_RESPOSTAS).download(caminho);
   if (data && !error) return data;
