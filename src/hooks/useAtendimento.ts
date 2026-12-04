@@ -943,7 +943,19 @@ export function useSalvarRespostaPronta() {
         ? await crm.from('quick_replies').update(linha).eq('id', r.id)
         : await crm.from('quick_replies').insert({ ...linha, tenant_id: r.tenantId, created_by: user?.id });
       if (error) {
-        if (novo) await supabase.storage.from(BUCKET_RESPOSTAS).remove([novo]);
+        if (novo) {
+          // O pedido pode falhar depois de o banco gravar (prazo de 20 s esgotado, rede caindo
+          // na volta). Em 01/12/2026 a resposta "audiopronto" ficou salva apontando para um
+          // arquivo que esta linha tinha apagado. Só apaga com certeza de que nenhuma resposta usa o arquivo.
+          const { data: gravada, error: erroConferir } = await crm
+            .from('quick_replies').select('id').eq('anexo_caminho', novo).maybeSingle();
+          if (!erroConferir && gravada) {
+            // Foi gravada: é sucesso, e o arquivo de antes sai como sairia.
+            if (r.anexoAnterior) await supabase.storage.from(BUCKET_RESPOSTAS).remove([r.anexoAnterior]);
+            return;
+          }
+          if (!erroConferir) await supabase.storage.from(BUCKET_RESPOSTAS).remove([novo]);
+        }
         if (error.code === '23505') throw new Error('Já existe uma resposta com esse atalho nessa unidade.');
         if (error.code === '42501') throw new Error('Você não pode mexer nas respostas dessa unidade.');
         throw new Error(error.message);
@@ -967,10 +979,24 @@ export function useApagarRespostaPronta() {
 }
 
 /** O arquivo da resposta pronta, para entrar na caixa da conversa como anexo. */
+/** O arquivo da resposta pronta não está mais guardado (o Storage responde "Object not found"). */
+export class ArquivoDaRespostaFaltando extends Error {
+  constructor() {
+    super('O arquivo desta resposta pronta não existe mais. Anexe de novo em Configurações > Respostas prontas.');
+    this.name = 'ArquivoDaRespostaFaltando';
+  }
+}
+
 export async function baixarAnexoResposta(caminho: string): Promise<Blob> {
   const { data, error } = await supabase.storage.from(BUCKET_RESPOSTAS).download(caminho);
-  if (error || !data) throw new Error('Não foi possível abrir o arquivo da resposta pronta.');
-  return data;
+  if (data && !error) return data;
+  // O Storage devolve um erro genérico com a resposta original dentro: o corpo diz se o
+  // arquivo não existe. Sem resposta (rede caiu), o erro segue como está e vira "Sem conexão".
+  const resposta = (error as { originalError?: unknown } | null)?.originalError;
+  if (!(resposta instanceof Response)) throw error ?? new Error('Não foi possível abrir o arquivo da resposta pronta.');
+  const corpo = await resposta.clone().json().catch(() => null) as { statusCode?: string; error?: string } | null;
+  if (corpo?.statusCode === '404' || corpo?.error === 'not_found') throw new ArquivoDaRespostaFaltando();
+  throw new Error('Não foi possível abrir o arquivo da resposta pronta.');
 }
 
 /** Troca {nome}, {unidade} e {atendente} pelo valor da conversa aberta. */

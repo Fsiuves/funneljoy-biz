@@ -13,6 +13,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
 import {
   useApagarRespostaPronta, useEquipe, useRespostasProntas, useSalvarRespostaPronta, baixarAnexoResposta,
+  ArquivoDaRespostaFaltando,
   rotuloDoAnexo, LIMITE_ANEXO, type AnexoResposta, type RespostaPronta,
 } from '@/hooks/useAtendimento';
 
@@ -58,6 +59,8 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
   const [unidades, setUnidades] = useState<string[]>([]);
   const [rascunho, setRascunho] = useState<Rascunho | null>(null);
   const [previa, setPrevia] = useState<string | null>(null);
+  // O arquivo que a resposta já tinha não existe mais no armazenamento (04/12/2026, "audiopronto").
+  const [faltando, setFaltando] = useState(false);
   const seletor = useRef<HTMLInputElement>(null);
 
   const minhaUnidade = equipe.find((p) => p.id === user?.id)?.unidade ?? null;
@@ -97,6 +100,7 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
   // Prévia para ouvir ou ver antes de salvar. O arquivo que já estava guardado é baixado.
   useEffect(() => {
     setPrevia(null);
+    setFaltando(false);
     if (!rascunho) return;
     let url: string | null = null;
     let viva = true;
@@ -110,7 +114,7 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
           url = URL.createObjectURL(b);
           setPrevia(url);
         })
-        .catch(() => undefined);
+        .catch((e) => { if (viva && e instanceof ArquivoDaRespostaFaltando) setFaltando(true); });
     }
     return () => {
       viva = false;
@@ -256,7 +260,13 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
                     <X className="w-4 h-4" />
                   </Button>
                 </div>
-              ) : (
+              ) : null}
+              {anexoMostrado && faltando && rascunho?.anexo === undefined && (
+                <p className="text-xs text-destructive">
+                  Este arquivo não existe mais. Tire com o x, escolha o arquivo de novo e salve.
+                </p>
+              )}
+              {!anexoMostrado && (
                 <Button type="button" variant="outline" size="sm" onClick={() => seletor.current?.click()}>
                   <Paperclip className="w-4 h-4 mr-1.5" />
                   Escolher arquivo
