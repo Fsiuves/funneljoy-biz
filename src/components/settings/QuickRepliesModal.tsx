@@ -13,6 +13,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
 import {
   useApagarRespostaPronta, useEquipe, useRespostasProntas, useSalvarRespostaPronta, baixarAnexoResposta,
+  ArquivoDaRespostaFaltando, mensagemDeErro,
   rotuloDoAnexo, LIMITE_ANEXO, type AnexoResposta, type RespostaPronta,
 } from '@/hooks/useAtendimento';
 
@@ -58,6 +59,8 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
   const [unidades, setUnidades] = useState<string[]>([]);
   const [rascunho, setRascunho] = useState<Rascunho | null>(null);
   const [previa, setPrevia] = useState<string | null>(null);
+  // O arquivo que a resposta já tinha não existe mais no armazenamento (04/12/2026, "audiopronto").
+  const [faltando, setFaltando] = useState(false);
   const seletor = useRef<HTMLInputElement>(null);
 
   const minhaUnidade = equipe.find((p) => p.id === user?.id)?.unidade ?? null;
@@ -97,6 +100,7 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
   // Prévia para ouvir ou ver antes de salvar. O arquivo que já estava guardado é baixado.
   useEffect(() => {
     setPrevia(null);
+    setFaltando(false);
     if (!rascunho) return;
     let url: string | null = null;
     let viva = true;
@@ -110,7 +114,7 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
           url = URL.createObjectURL(b);
           setPrevia(url);
         })
-        .catch(() => undefined);
+        .catch((e) => { if (viva && e instanceof ArquivoDaRespostaFaltando) setFaltando(true); });
     }
     return () => {
       viva = false;
@@ -155,7 +159,8 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
           toast.success('Resposta salva');
           fechar();
         },
-        onError: (e) => toast.error(e instanceof Error ? e.message : 'Erro ao salvar'),
+        // mensagemDeErro: prazo esgotado ou rede caída aparecem como "Sem conexão", não "TimeoutError: ...".
+        onError: (e) => toast.error(mensagemDeErro(e)),
       },
     );
   };
@@ -163,12 +168,17 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
   const remover = (r: RespostaPronta) => {
     if (!confirm(`Apagar a resposta /${r.atalho}?`)) return;
     apagar.mutate(r, {
-      onError: (e) => toast.error(e instanceof Error ? e.message : 'Erro ao apagar'),
+      onError: (e) => toast.error(mensagemDeErro(e)),
     });
   };
 
   // Atendente com unidade só cria para a unidade dela; o banco recusa o resto.
   const opcoesUnidade = minhaUnidade ? [minhaUnidade] : [TODAS, ...unidades];
+  // Mesma regra do banco ("Respostas prontas: gerir"): com unidades isoladas, quem tem unidade
+  // só mexe nas respostas dela. As das duas unidades ela vê e usa, mas não altera nem apaga
+  // (04/12/2026: a tentativa apagava o áudio da "audiopronto" sem mudar a resposta).
+  const isoladas = (tenant as { unidades_isoladas?: boolean } | null)?.unidades_isoladas !== false;
+  const podeMexer = (r: RespostaPronta) => !isoladas || !minhaUnidade || r.unidade === minhaUnidade;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -256,7 +266,13 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
                     <X className="w-4 h-4" />
                   </Button>
                 </div>
-              ) : (
+              ) : null}
+              {anexoMostrado && faltando && rascunho?.anexo === undefined && (
+                <p className="text-xs text-destructive">
+                  Este arquivo não existe mais. Tire com o x, escolha o arquivo de novo e salve.
+                </p>
+              )}
+              {!anexoMostrado && (
                 <Button type="button" variant="outline" size="sm" onClick={() => seletor.current?.click()}>
                   <Paperclip className="w-4 h-4 mr-1.5" />
                   Escolher arquivo
@@ -327,20 +343,24 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
                         </span>
                       )}
                     </div>
-                    <div className="flex gap-1 shrink-0">
-                      <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => editar(r)} title="Editar">
-                        <Pencil className="w-4 h-4" />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 text-destructive"
-                        onClick={() => remover(r)}
-                        title="Apagar"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
-                    </div>
+                    {podeMexer(r) ? (
+                      <div className="flex gap-1 shrink-0">
+                        <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => editar(r)} title="Editar">
+                          <Pencil className="w-4 h-4" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-8 w-8 text-destructive"
+                          onClick={() => remover(r)}
+                          title="Apagar"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    ) : (
+                      <span className="shrink-0 text-[11px] text-muted-foreground">Só a gerente ou a direção altera</span>
+                    )}
                   </div>
                   {r.texto && (
                     <p className="text-sm text-muted-foreground mt-1 whitespace-pre-wrap line-clamp-3">{r.texto}</p>
