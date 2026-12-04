@@ -64,7 +64,7 @@ describe('baixarAnexoResposta', () => {
     sb.download.mockResolvedValue({ data: null, error: { message: '{}', originalError: naoExiste() } });
     const erro = await baixarAnexoResposta('e/a.ogg').catch((e) => e);
     expect(erro).toBeInstanceOf(ArquivoDaRespostaFaltando);
-    expect(mensagemDeErro(erro)).toMatch(/não existe mais.*Configurações > Respostas prontas/);
+    expect(mensagemDeErro(erro)).toMatch(/não está mais disponível.*gerente ou a direção/);
   });
 
   it('rede caída segue como erro de conexão', async () => {
@@ -119,8 +119,12 @@ describe('useSalvarRespostaPronta com arquivo novo', () => {
     expect(sb.conferir).not.toHaveBeenCalled();
   });
 
+  // O supabase-js monta a mensagem do prazo esgotado como "TimeoutError: Tempo esgotado", com code ''.
+  const prazo = { message: 'TimeoutError: Tempo esgotado', code: '' };
+  const semConexao = 'Sem conexão com o servidor. Tente de novo em instantes.';
+
   it('prazo esgotado e o banco já gravou: conta como salvo e não apaga o arquivo novo', async () => {
-    sb.gravar.mockResolvedValue({ data: null, error: { message: 'Tempo esgotado', code: '' } });
+    sb.gravar.mockResolvedValue({ data: null, error: prazo });
     sb.conferir.mockResolvedValue({ data: { id: 'r1' }, error: null });
     const { erro, novo, apagados } = await salvar();
     expect(erro).toBeNull();
@@ -129,18 +133,18 @@ describe('useSalvarRespostaPronta com arquivo novo', () => {
   });
 
   it('prazo esgotado e o banco ainda não gravou: não apaga nada (pode gravar depois)', async () => {
-    sb.gravar.mockResolvedValue({ data: null, error: { message: 'Tempo esgotado', code: '' } });
+    sb.gravar.mockResolvedValue({ data: null, error: prazo });
     sb.conferir.mockResolvedValue({ data: null, error: null });
     const { erro, apagados } = await salvar();
-    expect((erro as Error).message).toBe('Tempo esgotado');
+    expect(mensagemDeErro(erro)).toBe(semConexao);
     expect(apagados).toEqual([]);
   });
 
   it('prazo esgotado sem conseguir conferir: não apaga nada', async () => {
-    sb.gravar.mockResolvedValue({ data: null, error: { message: 'Tempo esgotado', code: '' } });
-    sb.conferir.mockResolvedValue({ data: null, error: { message: 'Failed to fetch' } });
+    sb.gravar.mockResolvedValue({ data: null, error: prazo });
+    sb.conferir.mockResolvedValue({ data: null, error: { message: 'TypeError: Failed to fetch', code: '' } });
     const { erro, apagados } = await salvar();
-    expect((erro as Error).message).toBe('Tempo esgotado');
+    expect(mensagemDeErro(erro)).toBe(semConexao);
     expect(apagados).toEqual([]);
   });
 });

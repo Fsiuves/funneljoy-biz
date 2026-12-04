@@ -13,7 +13,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTenant } from '@/hooks/useTenant';
 import {
   useApagarRespostaPronta, useEquipe, useRespostasProntas, useSalvarRespostaPronta, baixarAnexoResposta,
-  ArquivoDaRespostaFaltando,
+  ArquivoDaRespostaFaltando, mensagemDeErro,
   rotuloDoAnexo, LIMITE_ANEXO, type AnexoResposta, type RespostaPronta,
 } from '@/hooks/useAtendimento';
 
@@ -159,7 +159,8 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
           toast.success('Resposta salva');
           fechar();
         },
-        onError: (e) => toast.error(e instanceof Error ? e.message : 'Erro ao salvar'),
+        // mensagemDeErro: prazo esgotado ou rede caída aparecem como "Sem conexão", não "TimeoutError: ...".
+        onError: (e) => toast.error(mensagemDeErro(e)),
       },
     );
   };
@@ -167,7 +168,7 @@ export function QuickRepliesModal({ open, onOpenChange, inicial }: QuickRepliesM
   const remover = (r: RespostaPronta) => {
     if (!confirm(`Apagar a resposta /${r.atalho}?`)) return;
     apagar.mutate(r, {
-      onError: (e) => toast.error(e instanceof Error ? e.message : 'Erro ao apagar'),
+      onError: (e) => toast.error(mensagemDeErro(e)),
     });
   };
 

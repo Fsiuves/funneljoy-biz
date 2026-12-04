@@ -8,7 +8,8 @@
 -- migração fecha o mesmo buraco no banco, para valer também para uma versão antiga do CRM
 -- aberta em algum computador.
 --
--- 1. crm.pode_apagar_arquivo_de_resposta(nome): falso quando alguma resposta usa o arquivo e
+-- 1. crm.pode_apagar_arquivo_de_resposta(nome): falso quando o arquivo é de outra empresa ou
+--    quando alguma resposta usa o arquivo e
 --    a pessoa não pode alterar essa resposta (a mesma regra de "Respostas prontas: gerir":
 --    com unidades isoladas, quem tem unidade só mexe nas respostas dela). Arquivo que nenhuma
 --    resposta usa (o de antes de uma troca, o de uma resposta apagada, o novo de um salvamento
@@ -29,9 +30,12 @@ stable
 security definer
 set search_path to 'crm', 'public'
 as $function$
-  -- coalesce: resposta das duas unidades (unidade nula) dá "q.unidade = my_unidade()" nulo, e
-  -- "not (nulo)" deixaria passar. Na política "gerir" o nulo já conta como não; aqui também.
-  select not exists (
+  -- Primeiro a pasta da empresa de quem pede (a política já exige; aqui a função não responde
+  -- nada sobre arquivo de outra empresa). Depois, coalesce: resposta das duas unidades
+  -- (unidade nula) dá "q.unidade = my_unidade()" nulo, e "not (nulo)" deixaria passar. Na
+  -- política "gerir" o nulo já conta como não; aqui também.
+  select split_part(_nome, '/', 1) = crm.get_user_tenant_id(auth.uid())::text
+     and not exists (
     select 1
       from crm.quick_replies q
      where q.anexo_caminho = _nome

@@ -974,7 +974,8 @@ export function useSalvarRespostaPronta() {
       }
       if (r.anexo !== undefined && r.anexoAnterior) await supabase.storage.from(BUCKET_RESPOSTAS).remove([r.anexoAnterior]);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['respostas-prontas'] }),
+    // Também no erro: o pedido pode ter dado prazo esgotado depois de o banco gravar ou apagar.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['respostas-prontas'] }),
   });
 }
 
@@ -989,14 +990,17 @@ export function useApagarRespostaPronta() {
       if (!apagadas?.length) throw new Error('Você não pode apagar esta resposta. Peça para a gerente ou a direção.');
       if (r.anexo_caminho) await supabase.storage.from(BUCKET_RESPOSTAS).remove([r.anexo_caminho]);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['respostas-prontas'] }),
+    // Também no erro: o pedido pode ter dado prazo esgotado depois de o banco gravar ou apagar.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['respostas-prontas'] }),
   });
 }
 
 /** O arquivo da resposta pronta não está mais guardado (o Storage responde "Object not found"). */
 export class ArquivoDaRespostaFaltando extends Error {
   constructor() {
-    super('O arquivo desta resposta pronta não existe mais. Anexe de novo em Configurações > Respostas prontas.');
+    // Texto neutro: quem vê o aviso na conversa pode não ter permissão de alterar a resposta
+    // (atendente de uma unidade numa resposta das duas).
+    super('O arquivo desta resposta não está mais disponível. Avise a gerente ou a direção para anexar de novo.');
     this.name = 'ArquivoDaRespostaFaltando';
   }
 }
