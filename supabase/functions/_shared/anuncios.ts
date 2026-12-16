@@ -192,9 +192,11 @@ export async function sincronizarAnuncios(
     // O clique do Google vem só com o código da campanha, sem o do anúncio. O nome
     // é o mais recente do gasto (a campanha pode ter mudado de nome).
     for (const id of new Set(origens.filter((o) => o.campanha_id && !o.campanha).map((o) => o.campanha_id))) {
-      const { data } = await crm.from("anuncio_gasto").select("campanha")
+      const { data, error } = await crm.from("anuncio_gasto").select("campanha")
         .eq("tenant_id", tenant).eq("campanha_id", id).not("campanha", "is", null)
         .order("dia", { ascending: false }).limit(1);
+      // Sem isto, uma falha aqui gravaria vazio por cima do nome que já estava certo.
+      if (error) throw new Error(error.message);
       for (const o of origens) if (o.campanha_id === id) o.campanha ||= data?.[0]?.campanha;
     }
     for (let i = 0; i < origens.length; i += 500) {
