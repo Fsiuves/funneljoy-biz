@@ -159,7 +159,9 @@ export async function sincronizarAnuncios(
   try {
     const ws = await vigia(`workspaces?id=${lista}&select=id,whatsapp_instance_name`);
     const unidadeDoWs = new Map(ws.map((w) => [w.id, unidadeDaInstancia.get(w.whatsapp_instance_name) ?? null]));
-    const leads = await vigia(`ad_leads?workspace_id=${lista}&created_at=gte.${de}&phone=not.is.null&select=id,workspace_id,provider,phone,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,created_at&order=created_at&limit=20000`);
+    // Fica de fora quem clicou no link do site e não mandou mensagem (status
+    // clicked): até a mensagem chegar, o Vigia guarda ali o número da clínica.
+    const leads = await vigia(`ad_leads?workspace_id=${lista}&created_at=gte.${de}&phone=not.is.null&or=(status.is.null,status.neq.clicked)&select=id,workspace_id,provider,phone,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,created_at&order=created_at&limit=20000`);
     const origens = leads.map((l) => ({
       tenant_id: tenant, vigia_id: l.id,
       unidade: unidadeDoWs.get(l.workspace_id) ?? unidadePeloNome(l.campaign_name, unidades),
@@ -186,6 +188,14 @@ export async function sincronizarAnuncios(
       o.anuncio ||= n.anuncio;
       o.campanha ||= n.campanha;
       o.conjunto ||= n.conjunto;
+    }
+    // O clique do Google vem só com o código da campanha, sem o do anúncio. O nome
+    // é o mais recente do gasto (a campanha pode ter mudado de nome).
+    for (const id of new Set(origens.filter((o) => o.campanha_id && !o.campanha).map((o) => o.campanha_id))) {
+      const { data } = await crm.from("anuncio_gasto").select("campanha")
+        .eq("tenant_id", tenant).eq("campanha_id", id).not("campanha", "is", null)
+        .order("dia", { ascending: false }).limit(1);
+      for (const o of origens) if (o.campanha_id === id) o.campanha ||= data?.[0]?.campanha;
     }
     for (let i = 0; i < origens.length; i += 500) {
       const { error } = await crm.from("anuncio_origem").upsert(origens.slice(i, i + 500), { onConflict: "vigia_id" });

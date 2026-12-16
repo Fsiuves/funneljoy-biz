@@ -1,0 +1,74 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Por glob, e não por import: a função roda no Deno, e a checagem de tipos do site não a entende.
+const { sincronizarAnuncios } = Object.values(
+  import.meta.glob('../../supabase/functions/_shared/anuncios.ts', { eager: true }),
+)[0] as { sincronizarAnuncios: (...args: unknown[]) => Promise<{ ok: boolean }> };
+
+// A sincronização com o Vigia e o banco de mentira: só o que a leitura das
+// origens usa. O Vigia falso obedece ao filtro de status da consulta.
+const LEADS = [
+  { id: 'conversou', workspace_id: 'w1', provider: 'google', phone: '5511900000001', status: 'contacted', campaign_id: '77', campaign_name: null, adset_id: null, adset_name: null, ad_id: null, ad_name: 'quiropraxia', created_at: '2026-12-16T01:00:00Z' },
+  { id: 'so-clicou', workspace_id: 'w1', provider: 'google', phone: '5511900000000', status: 'clicked', campaign_id: '77', campaign_name: null, adset_id: null, adset_name: null, ad_id: null, ad_name: 'quiropraxia', created_at: '2026-12-16T02:00:00Z' },
+  { id: 'sem-status', workspace_id: 'w1', provider: 'meta', phone: '5511900000002', status: null, campaign_id: null, campaign_name: null, adset_id: null, adset_name: null, ad_id: 'a1', ad_name: null, created_at: '2026-12-16T03:00:00Z' },
+];
+const GASTO = [
+  { campanha_id: '77', campanha: 'Nome antigo', anuncio_id: null, anuncio: null, conjunto: null, dia: '2026-12-01' },
+  { campanha_id: '77', campanha: 'CA - LAPA07', anuncio_id: null, anuncio: null, conjunto: null, dia: '2026-12-15' },
+  { campanha_id: '88', campanha: 'Campanha Meta', anuncio_id: 'a1', anuncio: 'Vídeo 1', conjunto: 'Conjunto 1', dia: '2026-12-15' },
+];
+
+function bancoFalso(gravadas: any[]) {
+  return {
+    from(tabela: string) {
+      let linhas: any[] = tabela === 'anuncio_gasto' ? [...GASTO] : tabela === 'wa_accounts' ? [{ instancia: 'Lapa', unidade: 'Lapa' }] : [];
+      const q: any = {
+        select: () => q,
+        eq: (c: string, v: unknown) => { if (c !== 'tenant_id') linhas = linhas.filter((l) => l[c] === v); return q; },
+        in: (c: string, v: unknown[]) => { linhas = linhas.filter((l) => v.includes(l[c])); return q; },
+        not: (c: string) => { linhas = linhas.filter((l) => l[c] !== null); return q; },
+        order: (c: string, o?: { ascending: boolean }) => { linhas.sort((a, b) => (a[c] < b[c] ? -1 : 1) * (o?.ascending === false ? -1 : 1)); return q; },
+        limit: (n: number) => { linhas = linhas.slice(0, n); return q; },
+        upsert: async (l: any[]) => { gravadas.push(...l); return { error: null }; },
+        then: (ok: any) => ok({ data: linhas, count: linhas.length, error: null }),
+      };
+      return q;
+    },
+  } as any;
+}
+
+describe('origem dos contatos que vieram de anúncio', () => {
+  beforeEach(() => {
+    vi.stubGlobal('Deno', { env: { get: () => 'x' } });
+    vi.stubGlobal('fetch', async (url: string) => {
+      const u = new URL(url);
+      const semClique = u.searchParams.get('or') === '(status.is.null,status.neq.clicked)';
+      const dados = u.pathname.endsWith('/workspaces') ? [{ id: 'w1', whatsapp_instance_name: 'Lapa' }]
+        : LEADS.filter((l) => !semClique || l.status !== 'clicked');
+      return { ok: true, json: async () => structuredClone(dados) };
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const sincroniza = async () => {
+    const gravadas: any[] = [];
+    const r = await sincronizarAnuncios(bancoFalso(gravadas), 't1', ['w1'], { soOrigens: true });
+    expect(r.ok).toBe(true);
+    return new Map(gravadas.map((g) => [g.vigia_id, g]));
+  };
+
+  it('quem clicou e não mandou mensagem não vira contato', async () => {
+    const g = await sincroniza();
+    expect([...g.keys()].sort()).toEqual(['conversou', 'sem-status']);
+  });
+
+  it('o contato do Google ganha o nome mais recente da campanha, pelo código dela', async () => {
+    const g = await sincroniza();
+    expect(g.get('conversou')).toMatchObject({ campanha: 'CA - LAPA07', anuncio: 'quiropraxia', unidade: 'Lapa' });
+  });
+
+  it('o da Meta continua ganhando os nomes pelo código do anúncio', async () => {
+    const g = await sincroniza();
+    expect(g.get('sem-status')).toMatchObject({ campanha: 'Campanha Meta', conjunto: 'Conjunto 1', anuncio: 'Vídeo 1' });
+  });
+});
