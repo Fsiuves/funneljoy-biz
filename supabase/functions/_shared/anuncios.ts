@@ -29,6 +29,20 @@ async function vigia(caminho: string) {
   return j as any[];
 }
 
+/**
+ * O Supabase do Vigia entrega no máximo 1.000 linhas por pedido: lista que pode passar
+ * disso vem de 1.000 em 1.000. A consulta precisa de ordem estável. Uma linha que entra
+ * no meio empurra as outras e repetiria a última da página: fica uma de cada id.
+ */
+async function vigiaTudo(caminho: string) {
+  const linhas = new Map<string, any>();
+  for (let de = 0; ; de += 1000) {
+    const pagina = await vigia(`${caminho}&limit=1000&offset=${de}`);
+    for (const l of pagina) linhas.set(l.id, l);
+    if (pagina.length < 1000) return [...linhas.values()];
+  }
+}
+
 async function gastoMeta(conta: string, token: string, de: string, ate: string) {
   let url: string | null = `${META_API}/${conta}/insights?` + new URLSearchParams({
     level: "ad",
@@ -161,7 +175,7 @@ export async function sincronizarAnuncios(
     const unidadeDoWs = new Map(ws.map((w) => [w.id, unidadeDaInstancia.get(w.whatsapp_instance_name) ?? null]));
     // Fica de fora quem clicou no link do site e não mandou mensagem (status
     // clicked): até a mensagem chegar, o Vigia guarda ali o número da clínica.
-    const leads = await vigia(`ad_leads?workspace_id=${lista}&created_at=gte.${de}&phone=not.is.null&or=(status.is.null,status.neq.clicked)&select=id,workspace_id,provider,phone,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,created_at&order=created_at&limit=20000`);
+    const leads = await vigiaTudo(`ad_leads?workspace_id=${lista}&created_at=gte.${de}&phone=not.is.null&or=(status.is.null,status.neq.clicked)&select=id,workspace_id,provider,phone,campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,created_at&order=created_at,id`);
     const origens = leads.map((l) => ({
       tenant_id: tenant, vigia_id: l.id,
       unidade: unidadeDoWs.get(l.workspace_id) ?? unidadePeloNome(l.campaign_name, unidades),

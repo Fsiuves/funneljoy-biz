@@ -43,14 +43,19 @@ function bancoFalso(gravadas: any[], erroNoGasto: { message: string } | null = n
 }
 
 describe('origem dos contatos que vieram de anúncio', () => {
+  let leads: any[];
   beforeEach(() => {
+    leads = LEADS;
     vi.stubGlobal('Deno', { env: { get: () => 'x' } });
     vi.stubGlobal('fetch', async (url: string) => {
       const u = new URL(url);
       const semClique = u.searchParams.get('or') === '(status.is.null,status.neq.clicked)';
       const dados = u.pathname.endsWith('/workspaces') ? [{ id: 'w1', whatsapp_instance_name: 'Lapa' }]
-        : LEADS.filter((l) => !semClique || l.status !== 'clicked');
-      return { ok: true, json: async () => structuredClone(dados) };
+        : leads.filter((l) => !semClique || l.status !== 'clicked');
+      // Como o Supabase: no máximo 1.000 linhas por pedido, qualquer que seja o limit.
+      const de = Number(u.searchParams.get('offset') ?? 0);
+      const limite = Math.min(Number(u.searchParams.get('limit') ?? 1000), 1000);
+      return { ok: true, json: async () => structuredClone(dados.slice(de, de + limite)) };
     });
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -76,6 +81,13 @@ describe('origem dos contatos que vieram de anúncio', () => {
     const g = await sincroniza();
     expect(g.get('ja-tinha-nome').campanha).toBe('Nome do Vigia');
     expect(g.get('sem-gasto').campanha ?? null).toBeNull();
+  });
+
+  it('traz todos os contatos, mesmo acima das 1.000 linhas por pedido do Vigia', async () => {
+    leads = Array.from({ length: 2300 }, (_, i) => ({ ...LEADS[0], id: `c${i}` }));
+    const g = await sincroniza();
+    expect(g.size).toBe(2300);
+    expect(g.has('c2299')).toBe(true);
   });
 
   it('se a busca do nome falhar, avisa e não grava vazio por cima', async () => {
