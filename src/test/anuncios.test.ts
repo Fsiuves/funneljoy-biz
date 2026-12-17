@@ -21,7 +21,7 @@ const GASTO = [
   { tenant_id: 't1', campanha_id: '88', campanha: 'Campanha Meta', anuncio_id: 'a1', anuncio: 'Vídeo 1', conjunto: 'Conjunto 1', dia: '2026-12-15' },
 ];
 
-function bancoFalso(gravadas: any[], erroNoGasto: { message: string } | null = null) {
+function bancoFalso(gravadas: any[], erro: { message: string } | null = null, tabelaComErro = 'anuncio_gasto') {
   return {
     from(tabela: string) {
       let linhas: any[] = tabela === 'anuncio_gasto' ? [...GASTO] : tabela === 'wa_accounts' ? [{ tenant_id: 't1', instancia: 'Lapa', unidade: 'Lapa' }] : [];
@@ -33,8 +33,8 @@ function bancoFalso(gravadas: any[], erroNoGasto: { message: string } | null = n
         order: (c: string, o?: { ascending: boolean }) => { linhas.sort((a, b) => (a[c] < b[c] ? -1 : 1) * (o?.ascending === false ? -1 : 1)); return q; },
         limit: (n: number) => { linhas = linhas.slice(0, n); return q; },
         upsert: async (l: any[]) => { gravadas.push(...l); return { error: null }; },
-        then: (ok: any) => ok(erroNoGasto && tabela === 'anuncio_gasto'
-          ? { data: null, count: null, error: erroNoGasto }
+        then: (ok: any) => ok(erro && tabela === tabelaComErro
+          ? { data: null, count: null, error: erro }
           : { data: linhas, count: linhas.length, error: null }),
       };
       return q;
@@ -43,14 +43,25 @@ function bancoFalso(gravadas: any[], erroNoGasto: { message: string } | null = n
 }
 
 describe('origem dos contatos que vieram de anúncio', () => {
+  let leads: any[];
+  let entreAsPaginas: () => void;
   beforeEach(() => {
+    leads = LEADS;
+    entreAsPaginas = () => {};
     vi.stubGlobal('Deno', { env: { get: () => 'x' } });
     vi.stubGlobal('fetch', async (url: string) => {
       const u = new URL(url);
+      const de = Number(u.searchParams.get('offset') ?? 0);
+      if (de) entreAsPaginas();
       const semClique = u.searchParams.get('or') === '(status.is.null,status.neq.clicked)';
       const dados = u.pathname.endsWith('/workspaces') ? [{ id: 'w1', whatsapp_instance_name: 'Lapa' }]
-        : LEADS.filter((l) => !semClique || l.status !== 'clicked');
-      return { ok: true, json: async () => structuredClone(dados) };
+        : leads.filter((l) => !semClique || l.status !== 'clicked');
+      // Como o Supabase: no máximo 1.000 linhas por pedido, qualquer que seja o limit.
+      const limite = Math.min(Number(u.searchParams.get('limit') ?? 1000), 1000);
+      // Sem ordem que desempate, o Postgres pode devolver cada página numa ordem.
+      const estavel = /(^|,)id$/.test(u.searchParams.get('order') ?? '');
+      const naOrdem = de && !estavel ? [...dados].reverse() : dados;
+      return { ok: true, json: async () => structuredClone(naOrdem.slice(de, de + limite)) };
     });
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -78,7 +89,40 @@ describe('origem dos contatos que vieram de anúncio', () => {
     expect(g.get('sem-gasto').campanha ?? null).toBeNull();
   });
 
-  it('se a busca do nome falhar, avisa e não grava vazio por cima', async () => {
+  it('traz todos os contatos, mesmo acima das 1.000 linhas por pedido do Vigia', async () => {
+    leads = Array.from({ length: 2300 }, (_, i) => ({ ...LEADS[0], id: `c${i}` }));
+    const g = await sincroniza();
+    expect(g.size).toBe(2300);
+    expect(g.has('c2299')).toBe(true);
+  });
+
+  it('contato que entra no meio da leitura não repete nem tira os outros', async () => {
+    leads = Array.from({ length: 2300 }, (_, i) => ({ ...LEADS[0], id: `c${i}` }));
+    entreAsPaginas = () => { leads = [{ ...LEADS[0], id: `novo${leads.length}` }, ...leads]; };
+    const gravadas: any[] = [];
+    await sincronizarAnuncios(bancoFalso(gravadas), 't1', ['w1'], { soOrigens: true });
+    const ids = gravadas.map((g) => g.vigia_id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.filter((id) => id.startsWith('c'))).toHaveLength(2300);
+  });
+
+  it('se a busca dos nomes da Meta falhar, avisa e não grava vazio por cima', async () => {
+    leads = LEADS.filter((l) => l.provider === 'meta');
+    const gravadas: any[] = [];
+    const r = await sincronizarAnuncios(bancoFalso(gravadas, { message: 'banco fora' }), 't1', ['w1'], { soOrigens: true });
+    expect(r.ok).toBe(false);
+    expect(gravadas).toEqual([]);
+  });
+
+  it('se a leitura dos números falhar, para antes de gravar contato sem unidade', async () => {
+    const gravadas: any[] = [];
+    await expect(sincronizarAnuncios(bancoFalso(gravadas, { message: 'banco fora' }, 'wa_accounts'), 't1', ['w1'], { soOrigens: true }))
+      .rejects.toThrow('banco fora');
+    expect(gravadas).toEqual([]);
+  });
+
+  it('se a busca do nome do Google falhar, avisa e não grava vazio por cima', async () => {
+    leads = LEADS.filter((l) => l.provider === 'google');
     const gravadas: any[] = [];
     const r = await sincronizarAnuncios(bancoFalso(gravadas, { message: 'banco fora' }), 't1', ['w1'], { soOrigens: true });
     expect(r.ok).toBe(false);
