@@ -32,7 +32,8 @@ async function vigia(caminho: string) {
 /**
  * O Supabase do Vigia entrega no máximo 1.000 linhas por pedido: lista que pode passar
  * disso vem de 1.000 em 1.000. A consulta precisa de ordem estável. Uma linha que entra
- * no meio empurra as outras e repetiria a última da página: fica uma de cada id.
+ * no meio empurra as outras e repetiria a última da página: fica uma de cada id. O que
+ * entrar ou sair no meio da leitura se acerta na sincronização seguinte.
  */
 async function vigiaTudo(caminho: string) {
   const linhas = new Map<string, any>();
@@ -103,7 +104,9 @@ export async function sincronizarAnuncios(
   crm: SupabaseClient<any, any, any>, tenant: string, workspaces: string[], opcoes: { soOrigens?: boolean } = {},
 ) {
   const agora = Date.now();
-  const { data: numeros } = await crm.from("wa_accounts").select("instancia, unidade").eq("tenant_id", tenant);
+  const { data: numeros, error: erroNumeros } = await crm.from("wa_accounts").select("instancia, unidade").eq("tenant_id", tenant);
+  // Sem os números, tudo seria gravado sem unidade.
+  if (erroNumeros) throw new Error(erroNumeros.message);
   const unidades = [...new Set((numeros ?? []).map((n) => n.unidade).filter(Boolean))] as string[];
   const unidadeDaInstancia = new Map((numeros ?? []).map((n) => [n.instancia, n.unidade]));
 
@@ -190,10 +193,12 @@ export async function sincronizarAnuncios(
     const semNome = [...new Set(origens.filter((o) => o.anuncio_id && (!o.anuncio || !o.campanha)).map((o) => o.anuncio_id))];
     const nomes = new Map<string, any>();
     for (let i = 0; i < semNome.length; i += 20) {
-      const { data } = await crm.from("anuncio_gasto")
+      const { data, error } = await crm.from("anuncio_gasto")
         .select("anuncio_id, anuncio, campanha, conjunto")
         .eq("tenant_id", tenant).in("anuncio_id", semNome.slice(i, i + 20)).not("anuncio", "is", null)
         .order("dia", { ascending: false });
+      // Sem isto, uma falha aqui gravaria vazio por cima do nome que já estava certo.
+      if (error) throw new Error(error.message);
       for (const n of data ?? []) if (!nomes.has(n.anuncio_id)) nomes.set(n.anuncio_id, n);
     }
     for (const o of origens) {
@@ -209,7 +214,6 @@ export async function sincronizarAnuncios(
       const { data, error } = await crm.from("anuncio_gasto").select("campanha")
         .eq("tenant_id", tenant).eq("campanha_id", id).not("campanha", "is", null)
         .order("dia", { ascending: false }).limit(1);
-      // Sem isto, uma falha aqui gravaria vazio por cima do nome que já estava certo.
       if (error) throw new Error(error.message);
       for (const o of origens) if (o.campanha_id === id) o.campanha ||= data?.[0]?.campanha;
     }
