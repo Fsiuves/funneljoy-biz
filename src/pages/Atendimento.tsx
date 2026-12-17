@@ -210,6 +210,13 @@ export default function Atendimento() {
     setAbertaId(pedida);
     setParametros((p) => { p.delete('conversa'); return p; }, { replace: true });
   }, [pedida, setParametros]);
+  // ?numero= (Ctrl+K com número sem conversa): cai na busca daqui, que oferece iniciar.
+  const numeroPedido = parametros.get('numero');
+  useEffect(() => {
+    if (!numeroPedido) return;
+    setBusca(numeroPedido);
+    setParametros((p) => { p.delete('numero'); return p; }, { replace: true });
+  }, [numeroPedido, setParametros]);
   const [conectar, setConectar] = useState(false);
   // O relógio de espera da lista anda sozinho: a cada minuto redesenha só quem espera.
   const [minuto, setMinuto] = useState(0);
@@ -379,7 +386,13 @@ export default function Atendimento() {
   }, [lista, abertaId]);
 
   // Número digitado que não tem conversa: dá para iniciar por aqui, como no WhatsApp.
-  const numeroNovo = busca.replace(/\D/g, '').length >= 10 && lista.length === 0 && !buscando;
+  const digitosDaBusca = busca.replace(/\D/g, '').length;
+  const numeroNovo = digitosDaBusca >= 10 && lista.length === 0 && !buscando;
+  // Sem o DDD não dá para chamar: a tela só dizia "Nada nesta fila" (16/12/2026).
+  const faltaDdd = digitosDaBusca === 8 || digitosDaBusca === 9;
+  // Com filtro ligado (os dois que valem na busca), a conversa pode existir e só estar escondida.
+  const semConversa = unidade !== TODAS || etiquetaFiltro !== TODAS
+    ? 'Com os filtros ligados, nenhuma conversa com esse número.' : 'Nenhuma conversa com esse número.';
   const opcoesDeUnidade = unidade !== TODAS ? [unidade] : unidades;
   const iniciarConversa = async (uni: string) => {
     try {
@@ -486,7 +499,7 @@ export default function Atendimento() {
                 <input
                   value={busca}
                   onChange={(e) => setBusca(e.target.value)}
-                  placeholder="Nome ou telefone"
+                  placeholder="Nome ou telefone com DDD"
                   className="input-field pl-9 w-full h-9 text-sm"
                 />
               </div>
@@ -613,7 +626,7 @@ export default function Atendimento() {
             {!isLoading && conversas.length > 0 && lista.length === 0 && !antigas.isFetching && !buscando && (
               numeroNovo ? (
                 <div className="px-6 py-10 text-center">
-                  <p className="text-sm text-muted-foreground">Nenhuma conversa com esse número.</p>
+                  <p className="text-sm text-muted-foreground">{semConversa}</p>
                   <div className="mt-3 flex flex-wrap justify-center gap-2">
                     {opcoesDeUnidade.map((u) => (
                       <Button key={u} size="sm" disabled={iniciar.isPending} onClick={() => void iniciarConversa(u)}>
@@ -624,7 +637,8 @@ export default function Atendimento() {
                 </div>
               ) : (
                 <p className="px-6 py-10 text-center text-sm text-muted-foreground">
-                  {situacao === 'aguardando' && !busca.trim() ? 'Ninguém esperando resposta nesta fila.' : 'Nada nesta fila.'}
+                  {faltaDdd ? `${semConversa} Para chamar um número novo, digite o número completo, com DDD, como 11\u00A098765\u20114321.`
+                    : situacao === 'aguardando' && !busca.trim() ? 'Ninguém esperando resposta nesta fila.' : 'Nada nesta fila.'}
                 </p>
               )
             )}
