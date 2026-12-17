@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { iniciais } from '@/components/atendimento/PainelConversa';
 import { useNavigate } from 'react-router-dom';
-import { conversaDoPaciente, useModulosAtivos } from '@/hooks/useAtendimento';
+import { enderecoDaConversa, useModulosAtivos } from '@/hooks/useAtendimento';
 import { useConfig, useVocabulario } from '@/hooks/useEmpresa';
 import { ErroAoCarregar } from '@/components/ErroAoCarregar';
 import { MainLayout } from '@/components/layout/MainLayout';
@@ -57,9 +57,9 @@ export default function FollowUps() {
   // Com o atendimento pelo CRM, o retorno é pelo WhatsApp: abre a conversa.
   const abrirConversa = async (lead: Lead) => {
     try {
-      const id = await conversaDoPaciente(lead);
-      if (id) navigate(`/atendimento?conversa=${id}`);
-      else toast({ title: 'Sem conversa no WhatsApp', description: `${lead.name} ainda não falou com a clínica pelo WhatsApp.` });
+      const endereco = await enderecoDaConversa(lead);
+      if (endereco) navigate(endereco);
+      else toast({ title: 'Sem telefone para chamar', description: `Confira o telefone de ${lead.name} no cadastro: DDD e número.` });
     } catch {
       toast({ title: 'Sem conexão com o servidor', description: 'Tente de novo em instantes.', variant: 'destructive' });
     }

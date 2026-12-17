@@ -2,7 +2,9 @@ import { useEffect, useRef } from 'react';
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { buscarTudo } from '@/lib/buscarTudo';
+import { chaveTelefone, filtroDaBusca, likeMesmoTelefone } from '@/lib/telefone';
 import { useAuth } from './useAuth';
+import { useParouDeDigitar } from './useParouDeDigitar';
 
 // As tabelas do atendimento não estão nos tipos gerados do Lovable.
 const crm = supabase as any;
@@ -238,8 +240,8 @@ function comMudancasRecentes(lista: Conversa[]): Conversa[] {
 /**
  * A lista traz as 500 conversas mais recentes (são 2.200 na clínica). A busca
  * com 3 letras ou mais procura também no servidor: nome no WhatsApp ou no cadastro,
- * aceitando grafia diferente (crm.buscar_conversas), ou o fim do telefone (8 últimos
- * dígitos, que achem o número com ou sem o 9).
+ * aceitando grafia diferente (crm.buscar_conversas), ou o telefone, com ou sem o 9
+ * (src/lib/telefone.ts).
  */
 export function useBuscaConversas(busca: string, ativo = true) {
   const termo = busca.trim();
@@ -253,7 +255,7 @@ export function useBuscaConversas(busca: string, ativo = true) {
         ? await crm.from('conversations').select('*')
             .order('last_message_at', { ascending: false, nullsFirst: false })
             .limit(50)
-            .like('phone', `%${digitos.slice(-8)}%`)
+            .or(filtroDaBusca(digitos))
         : await crm.rpc('buscar_conversas', { _termo: termo });
       if (error) throw error;
       return (data ?? []) as Conversa[];
@@ -263,7 +265,7 @@ export function useBuscaConversas(busca: string, ativo = true) {
 
 /**
  * A conversa de um paciente, para "Abrir conversa" (Follow-up, Planos): pelo
- * cadastro ligado e, se não houver, pelo fim do telefone. Paciente cadastrado à
+ * cadastro ligado e, se não houver, pelo telefone. Paciente cadastrado à
  * mão por cima de um que veio do WhatsApp ficava sem conversa.
  */
 export async function conversaDoPaciente(lead: { id: string; phone?: string | null }): Promise<string | null> {
@@ -271,12 +273,40 @@ export async function conversaDoPaciente(lead: { id: string; phone?: string | nu
     .order('last_message_at', { ascending: false }).limit(1).maybeSingle();
   if (porCadastro.error) throw porCadastro.error;
   if (porCadastro.data?.id) return porCadastro.data.id;
-  const fim = (lead.phone ?? '').replace(/\D/g, '').slice(-8);
-  if (fim.length < 8) return null;
-  const porTelefone = await crm.from('conversations').select('id').like('phone', `%${fim}`).eq('interna', false)
+  const telefone = likeMesmoTelefone(lead.phone);
+  if (!telefone) return null;
+  const porTelefone = await crm.from('conversations').select('id').like('phone', telefone).eq('interna', false)
     .order('last_message_at', { ascending: false }).limit(1).maybeSingle();
   if (porTelefone.error) throw porTelefone.error;
   return porTelefone.data?.id ?? null;
+}
+
+/**
+ * Para onde "Abrir conversa" leva: a conversa do paciente ou, se ele ainda não tem, o
+ * Atendimento com o número dele na busca, que oferece iniciar. Sem DDD e número, null.
+ */
+export async function enderecoDaConversa(lead: { id: string; phone?: string | null }): Promise<string | null> {
+  const id = await conversaDoPaciente(lead);
+  if (id) return `/atendimento?conversa=${id}`;
+  const digitos = (lead.phone ?? '').replace(/\D/g, '');
+  return digitos.length >= 10 ? `/atendimento?numero=${digitos}` : null;
+}
+
+export interface PacienteDaBusca { id: string; name: string | null; phone: string; unidade: string | null }
+
+/** Pacientes do cadastro com esse nome, menos os que a busca de conversas já traz (58-buscar-pacientes.sql). */
+export function useBuscaPacientes(busca: string, unidade: string | null, ativo = true) {
+  const termo = useParouDeDigitar(busca.trim());
+  return useQuery({
+    queryKey: ['leads', 'busca-atendimento', termo, unidade],
+    enabled: ativo && termo.length >= 3 && termo.replace(/\D/g, '').length < 4,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const { data, error } = await crm.rpc('buscar_pacientes', { _termo: termo, _unidade: unidade });
+      if (error) throw error;
+      return (data ?? []) as PacienteDaBusca[];
+    },
+  });
 }
 
 /** A conversa do ?conversa= (Follow-up, Planos) que não está entre as 500 da lista. */
@@ -633,13 +663,6 @@ export interface OrigemAnuncio {
   conjunto: string | null;
   anuncio: string | null;
   chegou_em: string;
-}
-
-/** Mesma chave do banco (crm.phone_key): 55 + DDD + 8 últimos dígitos. */
-export function chaveTelefone(telefone: string): string {
-  let d = (telefone ?? '').replace(/\D/g, '');
-  if (d.length === 10 || d.length === 11) d = '55' + d;
-  return d.length >= 12 && d.startsWith('55') ? '55' + d.slice(2, 4) + d.slice(-8) : d;
 }
 
 /** "[CA] [LAPA] [Q] - Lapa Agosto/26" vira "Lapa Agosto/26", como na tela de resultados. */

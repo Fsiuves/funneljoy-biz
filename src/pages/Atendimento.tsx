@@ -13,16 +13,18 @@ import { useAuth } from '@/hooks/useAuth';
 import { avisarConversaAberta } from '@/lib/presenca';
 import { campoDeTexto, janelaAberta } from '@/lib/atalhos';
 import { chaveNome } from '@/lib/busca';
+import { telefoneCombina } from '@/lib/telefone';
 import { ChipEtiqueta } from '@/components/atendimento/Etiquetas';
 import { useEtiquetas, useMarcacoes, type Etiqueta } from '@/hooks/useEtiquetas';
+import { useMenu, useVocabulario } from '@/hooks/useEmpresa';
 import { toast } from 'sonner';
 import {
   useAtualizarConversa, useConversas, useEquipe, useModulosAtivos, useAnunciosDeOrigem, origemDaConversa, descreverOrigem,
   useBuscaConversas, useConversaPorId, useConversasAntigas, useIniciarConversa, useRascunhos, useConversasPorIds, ehGrupo,
-  useConversasAguardando, useConversasFixadas,
+  useConversasAguardando, useConversasFixadas, useBuscaPacientes, conversaDoPaciente, type PacienteDaBusca,
   type Conversa, type Rascunho,
 } from '@/hooks/useAtendimento';
-import { CornerUpLeft, Loader2, Megaphone, MessageCircle, Pin, Search, SlidersHorizontal, Smartphone, X } from 'lucide-react';
+import { CornerUpLeft, Loader2, Megaphone, MessageCircle, MessageCirclePlus, Pin, Search, SlidersHorizontal, Smartphone, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 type Fila = 'minhas' | 'sem' | 'todas';
@@ -210,11 +212,13 @@ export default function Atendimento() {
     setAbertaId(pedida);
     setParametros((p) => { p.delete('conversa'); return p; }, { replace: true });
   }, [pedida, setParametros]);
-  // ?numero= (Ctrl+K com número sem conversa): cai na busca daqui, que oferece iniciar.
+  // ?numero= (Ctrl+K, Follow-up e Planos, sem conversa ainda): cai na busca daqui, que oferece iniciar.
   const numeroPedido = parametros.get('numero');
   useEffect(() => {
     if (!numeroPedido) return;
-    setBusca(numeroPedido);
+    setBusca(/^(55)?\d{10,11}$/.test(numeroPedido) ? formatarTelefone(numeroPedido) : numeroPedido);
+    // A conversa que estava aberta fecha: escrever ali iria para a pessoa errada.
+    setAbertaId(null);
     setParametros((p) => { p.delete('numero'); return p; }, { replace: true });
   }, [numeroPedido, setParametros]);
   const [conectar, setConectar] = useState(false);
@@ -227,6 +231,10 @@ export default function Atendimento() {
 
   // Conversas antigas, fora das 500 da lista: as achadas na busca e a do ?conversa=.
   const { data: achadas = [], isFetching: buscando } = useBuscaConversas(busca, liberado);
+  // Como no WhatsApp: embaixo das conversas, quem está no cadastro e ainda não tem uma.
+  const v = useVocabulario();
+  const vePacientes = useMenu().permitido('/leads');
+  const { data: doCadastro = [] } = useBuscaPacientes(busca, unidade === TODAS ? null : unidade, liberado && vePacientes);
   const antigas = useConversasAntigas();
   const paginasAntigas = antigas.data?.pages;
   const iniciar = useIniciarConversa();
@@ -312,10 +320,8 @@ export default function Atendimento() {
       }
       if (termo) {
         const nome = chaveNome(c.contact_name ?? '');
-        // Pelo fim do número: acha com ou sem o 9 e com ou sem o 55.
-        const fim = digitos.length >= 8 ? digitos.slice(-8) : digitos;
         // A busca do servidor também olha o nome do cadastro, que a lista não tem.
-        if (!nome.includes(termo) && !(digitos.length >= 3 && c.phone.includes(fim)) && !noServidor.has(c.id)) return false;
+        if (!nome.includes(termo) && !(digitos.length >= 3 && telefoneCombina(c.phone, digitos)) && !noServidor.has(c.id)) return false;
       }
       return true;
     });
@@ -401,6 +407,27 @@ export default function Atendimento() {
       setAbertaId(conversation_id);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível iniciar a conversa.');
+    }
+  };
+
+  // O filtro de etiqueta é de conversa: com ele ligado, o cadastro não entra.
+  const pacientes = busca.trim() && digitosDaBusca < 4 && etiquetaFiltro === TODAS ? doCadastro : [];
+  // Pode haver conversa com outro nome no WhatsApp: abre. Senão, o número vai para a busca, que oferece iniciar.
+  const naTela = useRef({ busca, abertaId, clique: 0 });
+  naTela.current.busca = busca;
+  naTela.current.abertaId = abertaId;
+  const chamarPaciente = async (p: PacienteDaBusca) => {
+    const antes = { busca, abertaId, clique: ++naTela.current.clique };
+    // A resposta que chega depois de a pessoa seguir em frente não troca a conversa debaixo dela.
+    const mudou = () => naTela.current.clique !== antes.clique || naTela.current.busca !== antes.busca
+      || naTela.current.abertaId !== antes.abertaId;
+    try {
+      const id = await conversaDoPaciente(p);
+      if (mudou()) return;
+      setAbertaId(id);
+      if (!id) setBusca(formatarTelefone(p.phone));
+    } catch {
+      if (!mudou()) toast.error('Sem conexão com o servidor. Tente de novo.');
     }
   };
 
@@ -638,6 +665,7 @@ export default function Atendimento() {
               ) : (
                 <p className="px-6 py-10 text-center text-sm text-muted-foreground">
                   {faltaDdd ? `${semConversa} Para chamar um número novo, digite o número completo, com DDD, como 11\u00A098765\u20114321.`
+                    : pacientes.length > 0 ? (unidade !== TODAS ? 'Com os filtros ligados, nenhuma conversa com esse nome.' : 'Nenhuma conversa com esse nome.')
                     : situacao === 'aguardando' && !busca.trim() ? 'Ninguém esperando resposta nesta fila.' : 'Nada nesta fila.'}
                 </p>
               )
@@ -658,6 +686,31 @@ export default function Atendimento() {
                 aoAbrir={setAbertaId}
               />
             ))}
+
+            {pacientes.length > 0 && (
+              <div className="pb-3">
+                <p className="px-4 pt-4 pb-1.5 text-xs font-semibold text-muted-foreground">{v.Leads} do cadastro</p>
+                {pacientes.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => void chamarPaciente(p)}
+                    className="w-full text-left flex items-center gap-3 px-4 py-2.5 hover:bg-muted"
+                  >
+                    <span className="flex-1 min-w-0">
+                      <span className="block truncate text-sm font-medium text-foreground">{p.name || formatarTelefone(p.phone)}</span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {formatarTelefone(p.phone)}{p.unidade && unidades.length > 1 ? ` · ${p.unidade}` : ''}
+                      </span>
+                    </span>
+                    <MessageCirclePlus className="w-4 h-4 shrink-0 text-muted-foreground" />
+                  </button>
+                ))}
+                {doCadastro.length === 20 && (
+                  <p className="px-4 pt-2 text-xs text-muted-foreground">Mostrando os 20 primeiros. Digite mais do nome para afinar.</p>
+                )}
+              </div>
+            )}
 
             {temMaisConversas && !busca.trim() && (
               <div ref={fimDaLista} className="py-3 text-center text-xs text-muted-foreground">
