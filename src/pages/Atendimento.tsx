@@ -391,7 +391,8 @@ export default function Atendimento() {
   // Sem o DDD não dá para chamar: a tela só dizia "Nada nesta fila" (16/12/2026).
   const faltaDdd = digitosDaBusca === 8 || digitosDaBusca === 9;
   // Com filtro ligado (os dois que valem na busca), a conversa pode existir e só estar escondida.
-  const semConversa = `Nenhuma conversa com esse número${unidade !== TODAS || etiquetaFiltro !== TODAS ? ' com os filtros ligados' : ''}.`;
+  const semConversa = unidade !== TODAS || etiquetaFiltro !== TODAS
+    ? 'Com os filtros ligados, nenhuma conversa com esse número.' : 'Nenhuma conversa com esse número.';
   const opcoesDeUnidade = unidade !== TODAS ? [unidade] : unidades;
   const iniciarConversa = async (uni: string) => {
     try {
@@ -636,7 +637,7 @@ export default function Atendimento() {
                 </div>
               ) : (
                 <p className="px-6 py-10 text-center text-sm text-muted-foreground">
-                  {faltaDdd ? `${semConversa} Para chamar um número novo, digite o número completo, com DDD, como 11\u00A098765-4321.`
+                  {faltaDdd ? `${semConversa} Para chamar um número novo, digite o número completo, com DDD, como 11\u00A098765\u20114321.`
                     : situacao === 'aguardando' && !busca.trim() ? 'Ninguém esperando resposta nesta fila.' : 'Nada nesta fila.'}
                 </p>
               )
