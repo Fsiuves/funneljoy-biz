@@ -10,7 +10,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { Loader2, MessageCircle, Undo2 } from 'lucide-react';
-import { useEquipe, conversaDoPaciente } from '@/hooks/useAtendimento';
+import { useEquipe, enderecoDaConversa } from '@/hooks/useAtendimento';
 import { FORMAS, reais, useDesfazerRenovacao, usePlanos, type PlanoFechado } from '@/hooks/useAgenda';
 import { formatarTelefone } from '@/components/atendimento/PainelConversa';
 
@@ -84,9 +84,9 @@ export default function Planos() {
 
   const abrirConversa = async (p: PlanoFechado) => {
     try {
-      const id = await conversaDoPaciente({ id: p.lead_id, phone: p.leads?.phone });
-      if (id) navigate(`/atendimento?conversa=${id}`);
-      else toast.error('Esse paciente ainda não tem conversa no WhatsApp');
+      const endereco = await enderecoDaConversa({ id: p.lead_id, phone: p.leads?.phone });
+      if (endereco) navigate(endereco);
+      else toast.error('Confira o telefone do paciente no cadastro: DDD e número');
     } catch {
       toast.error('Sem conexão com o servidor. Tente de novo.');
     }

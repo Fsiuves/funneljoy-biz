@@ -8,6 +8,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { formatarTelefone } from '@/components/atendimento/PainelConversa';
 import { ehGrupo, useBuscaConversas, useModulosAtivos } from '@/hooks/useAtendimento';
 import { useMenu, useVocabulario } from '@/hooks/useEmpresa';
+import { useParouDeDigitar } from '@/hooks/useParouDeDigitar';
 import { EVENTO_BUSCAR, campoDeTexto, janelaAberta } from '@/lib/atalhos';
 
 // leads não está nos tipos gerados do Lovable.
@@ -15,16 +16,6 @@ import { EVENTO_BUSCAR, campoDeTexto, janelaAberta } from '@/lib/atalhos';
 const crm = supabase as any;
 
 interface PacienteAchado { id: string; name: string | null; phone: string | null; unidade: string | null }
-
-/** O termo só vai ao servidor quando a pessoa para de digitar. */
-function useParouDeDigitar(texto: string, ms = 250) {
-  const [valor, setValor] = useState(texto);
-  useEffect(() => {
-    const t = setTimeout(() => setValor(texto), ms);
-    return () => clearTimeout(t);
-  }, [texto, ms]);
-  return valor;
-}
 
 const Tecla = ({ children }: { children: React.ReactNode }) => (
   <kbd className="inline-flex min-w-6 justify-center rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">{children}</kbd>

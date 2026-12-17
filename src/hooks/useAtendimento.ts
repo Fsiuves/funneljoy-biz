@@ -3,6 +3,7 @@ import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } 
 import { supabase } from '@/integrations/supabase/client';
 import { buscarTudo } from '@/lib/buscarTudo';
 import { useAuth } from './useAuth';
+import { useParouDeDigitar } from './useParouDeDigitar';
 
 // As tabelas do atendimento não estão nos tipos gerados do Lovable.
 const crm = supabase as any;
@@ -277,6 +278,34 @@ export async function conversaDoPaciente(lead: { id: string; phone?: string | nu
     .order('last_message_at', { ascending: false }).limit(1).maybeSingle();
   if (porTelefone.error) throw porTelefone.error;
   return porTelefone.data?.id ?? null;
+}
+
+/**
+ * Para onde "Abrir conversa" leva: a conversa do paciente ou, se ele ainda não tem, o
+ * Atendimento com o número dele na busca, que oferece iniciar. Sem DDD e número, null.
+ */
+export async function enderecoDaConversa(lead: { id: string; phone?: string | null }): Promise<string | null> {
+  const id = await conversaDoPaciente(lead);
+  if (id) return `/atendimento?conversa=${id}`;
+  const digitos = (lead.phone ?? '').replace(/\D/g, '');
+  return digitos.length >= 10 ? `/atendimento?numero=${digitos}` : null;
+}
+
+export interface PacienteDaBusca { id: string; name: string | null; phone: string; unidade: string | null }
+
+/** Pacientes do cadastro com esse nome, menos os que a busca de conversas já traz (58-buscar-pacientes.sql). */
+export function useBuscaPacientes(busca: string, ativo = true) {
+  const termo = useParouDeDigitar(busca.trim());
+  return useQuery({
+    queryKey: ['leads', 'busca-atendimento', termo],
+    enabled: ativo && termo.length >= 3 && termo.replace(/\D/g, '').length < 4,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const { data, error } = await crm.rpc('buscar_pacientes', { _termo: termo });
+      if (error) throw error;
+      return (data ?? []) as PacienteDaBusca[];
+    },
+  });
 }
 
 /** A conversa do ?conversa= (Follow-up, Planos) que não está entre as 500 da lista. */
