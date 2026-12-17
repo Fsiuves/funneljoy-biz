@@ -390,6 +390,8 @@ export default function Atendimento() {
   const numeroNovo = digitosDaBusca >= 10 && lista.length === 0 && !buscando;
   // Sem o DDD não dá para chamar: a tela só dizia "Nada nesta fila" (16/12/2026).
   const faltaDdd = digitosDaBusca === 8 || digitosDaBusca === 9;
+  // Com filtro ligado (os dois que valem na busca), a conversa pode existir e só estar escondida.
+  const semConversa = `Nenhuma conversa com esse número${unidade !== TODAS || etiquetaFiltro !== TODAS ? ' com os filtros ligados' : ''}.`;
   const opcoesDeUnidade = unidade !== TODAS ? [unidade] : unidades;
   const iniciarConversa = async (uni: string) => {
     try {
@@ -623,7 +625,7 @@ export default function Atendimento() {
             {!isLoading && conversas.length > 0 && lista.length === 0 && !antigas.isFetching && !buscando && (
               numeroNovo ? (
                 <div className="px-6 py-10 text-center">
-                  <p className="text-sm text-muted-foreground">Nenhuma conversa com esse número.</p>
+                  <p className="text-sm text-muted-foreground">{semConversa}</p>
                   <div className="mt-3 flex flex-wrap justify-center gap-2">
                     {opcoesDeUnidade.map((u) => (
                       <Button key={u} size="sm" disabled={iniciar.isPending} onClick={() => void iniciarConversa(u)}>
@@ -634,7 +636,7 @@ export default function Atendimento() {
                 </div>
               ) : (
                 <p className="px-6 py-10 text-center text-sm text-muted-foreground">
-                  {faltaDdd ? 'Nenhuma conversa com esse número. Para chamar um número novo, digite com o DDD, como 11\u00A098765-4321.'
+                  {faltaDdd ? `${semConversa} Para chamar um número novo, digite o número completo, com DDD, como 11\u00A098765-4321.`
                     : situacao === 'aguardando' && !busca.trim() ? 'Ninguém esperando resposta nesta fila.' : 'Nada nesta fila.'}
                 </p>
               )

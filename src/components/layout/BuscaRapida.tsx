@@ -87,8 +87,11 @@ export function BuscaRapida() {
   const buscando = buscandoConversas || buscandoPacientes;
   const deConversa = conversas.filter((c) => !ehGrupo(c.phone)).slice(0, 8);
   // Número com DDD e sem conversa: leva ao Atendimento, que oferece iniciar (16/12/2026).
+  // Só com as duas buscas prontas e depois dos pacientes: o Enter segue no paciente
+  // cadastrado. E só com o número que está no campo, não o de antes do último dígito.
   const digitosDoTermo = termo.replace(/\D/g, '').length;
-  const numeroNovo = buscar && temAtendimento && !buscandoConversas && deConversa.length === 0 && digitosDoTermo >= 10;
+  const numeroNovo = buscar && temAtendimento && !buscando && texto.trim() === termo
+    && deConversa.length === 0 && digitosDoTermo >= 10;
   const faltaDdd = temAtendimento && (digitosDoTermo === 8 || digitosDoTermo === 9);
 
   const ir = (caminho: string) => {
@@ -104,7 +107,7 @@ export function BuscaRapida() {
           <DialogTitle className="sr-only">Buscar</DialogTitle>
           <DialogDescription className="sr-only">Nome ou telefone do paciente</DialogDescription>
           <Command shouldFilter={false} className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-input]]:h-12 [&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-2.5">
-            <CommandInput value={texto} onValueChange={setTexto} placeholder="Nome ou telefone do paciente" />
+            <CommandInput value={texto} onValueChange={setTexto} placeholder="Nome do paciente ou telefone com DDD" />
             <CommandList className="max-h-[60vh]">
               {termo.length < 3 ? (
                 <p className="py-6 text-center text-sm text-muted-foreground">Digite pelo menos 3 letras ou números.</p>
@@ -112,7 +115,7 @@ export function BuscaRapida() {
                 <div className="py-6 flex justify-center"><Loader2 className="w-5 h-5 animate-spin text-primary" /></div>
               ) : (
                 <CommandEmpty>
-                  Nada encontrado para "{termo}".{faltaDdd && ' Para chamar um número novo, digite com o DDD.'}
+                  Nada encontrado para "{termo}".{faltaDdd && ' Para chamar um número novo, digite o número completo, com DDD.'}
                 </CommandEmpty>
               )}
               {termo.length >= 3 && deConversa.length > 0 && (
@@ -126,14 +129,6 @@ export function BuscaRapida() {
                       </span>
                     </CommandItem>
                   ))}
-                </CommandGroup>
-              )}
-              {numeroNovo && (
-                <CommandGroup heading="Sem conversa com esse número">
-                  <CommandItem value="numero-novo" onSelect={() => ir(`/atendimento?numero=${encodeURIComponent(termo)}`)}>
-                    <MessageCirclePlus className="w-4 h-4 mr-2 text-muted-foreground" />
-                    <span className="flex-1 min-w-0 truncate">Iniciar conversa com {termo}</span>
-                  </CommandItem>
                 </CommandGroup>
               )}
               {termo.length >= 3 && pacientes.length > 0 && (
@@ -154,6 +149,14 @@ export function BuscaRapida() {
                       </CommandItem>
                     );
                   })}
+                </CommandGroup>
+              )}
+              {numeroNovo && (
+                <CommandGroup heading="Sem conversa com esse número">
+                  <CommandItem value="numero-novo" onSelect={() => ir(`/atendimento?numero=${encodeURIComponent(termo)}`)}>
+                    <MessageCirclePlus className="w-4 h-4 mr-2 text-muted-foreground" />
+                    <span className="flex-1 min-w-0 truncate">Iniciar conversa com {termo}</span>
+                  </CommandItem>
                 </CommandGroup>
               )}
             </CommandList>
