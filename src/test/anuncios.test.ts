@@ -121,7 +121,8 @@ describe('origem dos contatos que vieram de anúncio', () => {
     expect(gravadas).toEqual([]);
   });
 
-  it('se a busca do nome falhar, avisa e não grava vazio por cima', async () => {
+  it('se a busca do nome do Google falhar, avisa e não grava vazio por cima', async () => {
+    leads = LEADS.filter((l) => l.provider === 'google');
     const gravadas: any[] = [];
     const r = await sincronizarAnuncios(bancoFalso(gravadas, { message: 'banco fora' }), 't1', ['w1'], { soOrigens: true });
     expect(r.ok).toBe(false);
