@@ -13,6 +13,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { avisarConversaAberta } from '@/lib/presenca';
 import { campoDeTexto, janelaAberta } from '@/lib/atalhos';
 import { chaveNome } from '@/lib/busca';
+import { telefoneCombina } from '@/lib/telefone';
 import { ChipEtiqueta } from '@/components/atendimento/Etiquetas';
 import { useEtiquetas, useMarcacoes, type Etiqueta } from '@/hooks/useEtiquetas';
 import { useMenu, useVocabulario } from '@/hooks/useEmpresa';
@@ -215,7 +216,9 @@ export default function Atendimento() {
   const numeroPedido = parametros.get('numero');
   useEffect(() => {
     if (!numeroPedido) return;
-    setBusca(/^55\d{10,11}$/.test(numeroPedido) ? formatarTelefone(numeroPedido) : numeroPedido);
+    setBusca(/^(55)?\d{10,11}$/.test(numeroPedido) ? formatarTelefone(numeroPedido) : numeroPedido);
+    // A conversa que estava aberta fecha: escrever ali iria para a pessoa errada.
+    setAbertaId(null);
     setParametros((p) => { p.delete('numero'); return p; }, { replace: true });
   }, [numeroPedido, setParametros]);
   const [conectar, setConectar] = useState(false);
@@ -231,7 +234,7 @@ export default function Atendimento() {
   // Como no WhatsApp: embaixo das conversas, quem está no cadastro e ainda não tem uma.
   const v = useVocabulario();
   const vePacientes = useMenu().permitido('/leads');
-  const { data: doCadastro = [] } = useBuscaPacientes(busca, liberado && vePacientes);
+  const { data: doCadastro = [] } = useBuscaPacientes(busca, unidade === TODAS ? null : unidade, liberado && vePacientes);
   const antigas = useConversasAntigas();
   const paginasAntigas = antigas.data?.pages;
   const iniciar = useIniciarConversa();
@@ -317,10 +320,8 @@ export default function Atendimento() {
       }
       if (termo) {
         const nome = chaveNome(c.contact_name ?? '');
-        // Pelo fim do número: acha com ou sem o 9 e com ou sem o 55.
-        const fim = digitos.length >= 8 ? digitos.slice(-8) : digitos;
         // A busca do servidor também olha o nome do cadastro, que a lista não tem.
-        if (!nome.includes(termo) && !(digitos.length >= 3 && c.phone.includes(fim)) && !noServidor.has(c.id)) return false;
+        if (!nome.includes(termo) && !(digitos.length >= 3 && telefoneCombina(c.phone, digitos)) && !noServidor.has(c.id)) return false;
       }
       return true;
     });
@@ -410,16 +411,23 @@ export default function Atendimento() {
   };
 
   // O filtro de etiqueta é de conversa: com ele ligado, o cadastro não entra.
-  const pacientes = busca.trim() && etiquetaFiltro === TODAS
-    ? doCadastro.filter((p) => unidade === TODAS || !p.unidade || p.unidade === unidade) : [];
+  const pacientes = busca.trim() && digitosDaBusca < 4 && etiquetaFiltro === TODAS ? doCadastro : [];
   // Pode haver conversa com outro nome no WhatsApp: abre. Senão, o número vai para a busca, que oferece iniciar.
+  const naTela = useRef({ busca, abertaId, clique: 0 });
+  naTela.current.busca = busca;
+  naTela.current.abertaId = abertaId;
   const chamarPaciente = async (p: PacienteDaBusca) => {
+    const antes = { busca, abertaId, clique: ++naTela.current.clique };
+    // A resposta que chega depois de a pessoa seguir em frente não troca a conversa debaixo dela.
+    const mudou = () => naTela.current.clique !== antes.clique || naTela.current.busca !== antes.busca
+      || naTela.current.abertaId !== antes.abertaId;
     try {
       const id = await conversaDoPaciente(p);
-      if (id) setAbertaId(id);
-      else setBusca(formatarTelefone(p.phone));
+      if (mudou()) return;
+      setAbertaId(id);
+      if (!id) setBusca(formatarTelefone(p.phone));
     } catch {
-      toast.error('Sem conexão com o servidor. Tente de novo.');
+      if (!mudou()) toast.error('Sem conexão com o servidor. Tente de novo.');
     }
   };
 
@@ -657,7 +665,7 @@ export default function Atendimento() {
               ) : (
                 <p className="px-6 py-10 text-center text-sm text-muted-foreground">
                   {faltaDdd ? `${semConversa} Para chamar um número novo, digite o número completo, com DDD, como 11\u00A098765\u20114321.`
-                    : pacientes.length > 0 ? 'Nenhuma conversa com esse nome.'
+                    : pacientes.length > 0 ? (unidade !== TODAS ? 'Com os filtros ligados, nenhuma conversa com esse nome.' : 'Nenhuma conversa com esse nome.')
                     : situacao === 'aguardando' && !busca.trim() ? 'Ninguém esperando resposta nesta fila.' : 'Nada nesta fila.'}
                 </p>
               )

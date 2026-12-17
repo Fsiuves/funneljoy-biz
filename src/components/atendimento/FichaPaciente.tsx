@@ -10,7 +10,8 @@ import { Button } from '@/components/ui/button';
 import { MudarEtapaDialog } from '@/components/leads/MudarEtapaDialog';
 import { useEtapas, useMeuPapel, useVocabulario } from '@/hooks/useEmpresa';
 import { FORMAS, ROTULO_TIPO, reais, useAvaliacaoAberta, type FormaFechamento } from '@/hooks/useAgenda';
-import { avisoTelefoneMarcado, useMarcarTelefoneEquipe, type Conversa } from '@/hooks/useAtendimento';
+import { avisoTelefoneMarcado, ehGrupo, useMarcarTelefoneEquipe, type Conversa } from '@/hooks/useAtendimento';
+import { likeMesmoTelefone } from '@/lib/telefone';
 
 // leads, avaliacoes e renovacoes não estão nos tipos gerados do Lovable.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -63,7 +64,7 @@ export function FichaPaciente({ conversa, nome }: { conversa: Conversa; nome: st
   const marcarEquipe = useMarcarTelefoneEquipe();
   const [mudando, setMudando] = useState(false);
   const leadId = conversa.lead_id;
-  const fim = conversa.phone.replace(/\D/g, '').slice(-8);
+  const telefone = ehGrupo(conversa.phone) ? null : likeMesmoTelefone(conversa.phone);
 
   // Chaves debaixo de "leads" e "avaliacoes": mudar etapa, agendar e fechar plano já
   // invalidam esses prefixos, e a ficha se atualiza sozinha.
@@ -102,7 +103,7 @@ export function FichaPaciente({ conversa, nome }: { conversa: Conversa; nome: st
       return f ?? r;
     },
   });
-  // A mesma pessoa em outra conversa: pelo cadastro e pelo fim do telefone (com ou sem o 9).
+  // A mesma pessoa em outra conversa: pelo cadastro e pelo telefone (com ou sem o 9).
   const { data: outras = [] } = useQuery({
     queryKey: ['conversas', 'ficha-outras', conversa.id, leadId],
     queryFn: async () => {
@@ -111,7 +112,7 @@ export function FichaPaciente({ conversa, nome }: { conversa: Conversa; nome: st
         .order('last_message_at', { ascending: false, nullsFirst: false }).limit(5);
       const [porCadastro, porTelefone] = await Promise.all([
         leadId ? base().eq('lead_id', leadId) : Promise.resolve({ data: [], error: null }),
-        fim.length === 8 ? base().like('phone', `%${fim}`) : Promise.resolve({ data: [], error: null }),
+        telefone ? base().like('phone', telefone) : Promise.resolve({ data: [], error: null }),
       ]);
       if (porCadastro.error) throw porCadastro.error;
       if (porTelefone.error) throw porTelefone.error;
